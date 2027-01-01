@@ -1,0 +1,1 @@
+{"name":"diagram-check","version":"1.0.0","private":true,"dependencies":{"mermaid":"^13.0.0","puppeteer-core":"^26.3.0"}}
