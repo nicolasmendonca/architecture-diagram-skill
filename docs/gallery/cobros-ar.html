@@ -1160,7 +1160,7 @@ const flows = {
         "from": "billing",
         "to": "stripe",
         "color": "--c-ext",
-        "title": "Se pide el cobro una sola vez por intento",
+        "title": "El worker usa el ID del intento como clave",
         "route": "POST /payments",
         "desc": "El worker usa el identificador del intento como clave de idempotencia. El proveedor reconoce un reintento aunque lo mande otro proceso.",
         "trace": {
@@ -1224,7 +1224,7 @@ const flows = {
         "from": "billing",
         "to": "stripe",
         "color": "--c-ext",
-        "title": "Se pide el cobro una sola vez por intento",
+        "title": "El worker usa el ID del intento como clave",
         "route": "POST /payments",
         "desc": "El worker usa el identificador del intento como clave de idempotencia. El proveedor reconoce un reintento aunque lo mande otro proceso.",
         "trace": {
