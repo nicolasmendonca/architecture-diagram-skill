@@ -124,7 +124,9 @@ describe("architecture-diagram template (headless)", { skip: SKIP }, ()=>{
     });
     try{
       const trace = ()=>page.$eval("#stepTrace", el=>el.textContent);
-      await page.click("#stepTrace details:last-of-type summary");
+      await page.focus("#stepTrace details:last-of-type summary");
+      await page.keyboard.press("Space");
+      assert.equal(await page.evaluate(()=>state.playing), false);
       assert.match(await page.$eval("#stepTrace", el=>el.innerText), /id · text PK/);
       await page.click('button[data-mode="v2"]');
       assert.doesNotMatch(await trace(), /Proposed orders schema/);

@@ -3321,7 +3321,7 @@ window.addEventListener("keydown",(e)=>{
   if(e.key === "Escape"){ if(canvas.classList.contains("is-fullscreen")) toggleFullscreen(false); return; }
   if(!state.shortcuts) return;
   /* Let a focused button/tab handle its own Space/Enter activation instead of toggling play. */
-  if((e.code === "Space" || e.key === "Enter") && t && t.closest && t.closest("button,[role=button]")) return;
+  if((e.code === "Space" || e.key === "Enter") && t && t.closest && t.closest("button,summary,[role=button]")) return;
   /* Left/Right scroll a focused wide payload instead of changing the step. */
   if((e.key === "ArrowLeft" || e.key === "ArrowRight") && t && t.closest && t.closest(".panel-payload")) return;
   if(e.code === "Space"){ e.preventDefault(); setPlaying(!state.playing); }
