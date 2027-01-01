@@ -118,6 +118,28 @@ after(async ()=>{
 
 describe("architecture-diagram template (headless)", { skip: SKIP }, ()=>{
 
+  test("Argentine checkout plan keeps the step panel readable across layouts", async ()=>{
+    const { page, errors, close } = await open(path.join(ROOT, "docs/gallery/cobros-ar.html"), { w:1280, h:800 });
+    try{
+      assert.equal(await page.evaluate(()=>document.documentElement.lang), "es-AR");
+      assert.ok(await page.$eval("#sidepanel", el=>el.offsetWidth) >= 480);
+      assert.deepEqual(await page.evaluate(layoutProblems), []);
+      for(const [flow, count] of [["checkout",7], ["retry",5], ["replay",3]]){
+        await page.click('button[data-flow="'+flow+'"]');
+        for(let step=0; step<count; step++){
+          if(step) await page.click("#btnNext");
+          assert.equal(await stepNo(page), step);
+          assert.ok(await page.$eval("#panelPayload", el=>JSON.parse(el.textContent)));
+          assert.ok(await page.$("#stepTrace summary"));
+        }
+      }
+      await page.setViewport({ width:390, height:820 });
+      await page.click("#stepTrace summary");
+      assert.ok(await page.$eval("#sidepanel", el=>el.scrollWidth <= el.clientWidth));
+      assert.deepEqual(errors, []);
+    }finally{ await close(); }
+  });
+
   test("billing trace follows the mode and clears on unrelated flows", async ()=>{
     const { page, errors, close } = await open(path.join(ROOT, "docs/gallery/event-driven.html"), {
       hash:"#flow=billing_reaction&mode=v1&step=1"
