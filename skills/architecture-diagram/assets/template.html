@@ -599,7 +599,20 @@
   }
   .panel-desc em{ color: var(--text); font-style: normal; }
 
+
+  .trace{ margin:0 0 14px; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+  .trace:empty{ display:none; }
+  .trace-change{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:5px 0 8px; }
+  .trace-change span{ border:1px solid var(--border); padding:4px 8px; border-radius:6px; font:12px var(--mono); }
+  .trace-change span:last-child{ color:var(--accent-fg); background:var(--accent-bg); }
+  .trace details{ border-top:1px solid var(--border); padding:8px 0; }
+  .trace summary{ cursor:pointer; font-weight:600; }
+  .trace summary:focus-visible{ outline:2px solid var(--accent-fg); }
+  .trace dl{ margin:0; }
+  .trace dt{ margin-top:9px; color:var(--accent-fg); font:12px var(--mono); }
+  .trace dd{ margin:3px 0; color:var(--muted); }
   .panel-payload{
+    flex-shrink: 0;
     font-family: var(--mono); font-size: 11.5px;
     background: #08111c;
     border: 1px solid var(--border);
@@ -1210,6 +1223,7 @@
     <h2 class="panel-title" id="panelTitle">—</h2>
     <div class="panel-route" id="panelRoute"></div>
     <p class="panel-desc" id="panelDesc">Select a flow and press Play to see details.</p>
+    <div class="trace" id="stepTrace"></div>
     <pre class="panel-payload" id="panelPayload" tabindex="0" role="region" aria-label="Payload"></pre>
     <div class="panel-src" id="panelSrc" hidden></div>
     <div class="panel-meta" id="panelMeta"></div>
@@ -1519,6 +1533,36 @@ const panelStepIdx = document.getElementById("panelStepIdx");
 const panelStepTotal = document.getElementById("panelStepTotal");
 const panelTitle = document.getElementById("panelTitle");
 const panelRoute = document.getElementById("panelRoute");
+const stepTrace = document.getElementById("stepTrace");
+let currentTrace;
+function renderTrace(trace){
+  if(trace === currentTrace) return;
+  currentTrace = trace;
+  stepTrace.closest("aside").scrollTop = 0;
+  stepTrace.replaceChildren();
+  if(!trace) return;
+  function append(parent, tag, text){
+    const el = document.createElement(tag);
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+  append(stepTrace, "strong", trace.subject);
+  const change = append(stepTrace, "div", "");
+  change.className = "trace-change";
+  append(change, "span", trace.before);
+  change.append(" → ");
+  append(change, "span", trace.after);
+  for(const [heading, rows] of Object.entries(trace.details || {})){
+    const section = append(stepTrace, "details", "");
+    append(section, "summary", heading);
+    const list = append(section, "dl", "");
+    for(const [key, value] of Object.entries(rows)){
+      append(list, "dt", key);
+      append(list, "dd", value);
+    }
+  }
+}
 const panelDesc = document.getElementById("panelDesc");
 const panelPayload = document.getElementById("panelPayload");
 const panelMeta = document.getElementById("panelMeta");
@@ -1912,6 +1956,7 @@ function applyStep(opts){
     panelStepIdx.textContent = "—"; panelStepTotal.textContent = "—";
     flowName.textContent = flow.name || "—";
     panelTitle.textContent = "—";
+    renderTrace(null);
     panelRoute.innerHTML = ""; panelDesc.textContent = "This flow has no steps."; panelPayload.textContent = ""; panelMeta.innerHTML = "";
     if(panelSrc){ panelSrc.innerHTML = ""; panelSrc.hidden = true; }
     if(stepBrief) stepBrief.textContent = "";
@@ -2045,6 +2090,7 @@ function applyStep(opts){
      dev → payloadDev/chipsDev, v2 → payloadV2/chipsV2, etc.
      The mode-specific key WINS over the generic one (same rule for both). */
   const cap = capMode();
+  renderTrace(step["trace" + cap] ?? step.trace);
   const rawPayload = step["payload" + cap] !== undefined ? step["payload" + cap] : (step.payload !== undefined ? step.payload : "");
   panelPayload.textContent = formatPayload(rawPayload);
   const chipsRaw = step["chips" + cap] !== undefined ? step["chips" + cap] : step.chips;
@@ -3205,8 +3251,8 @@ const canvas = document.querySelector(".canvas");
 const btnFullscreen = document.getElementById("btnFullscreen");
 const fsInertEls = Array.from(document.querySelectorAll("header, .scenario-note"));
 let fsPrevFocus = null;
+let layoutRequestedExit = false;
 
-let fsNativeExiting = false;   /* an exitFullscreen() we asked for is still in flight */
 function toggleFullscreen(force){
   const on = typeof force === "boolean" ? force : !canvas.classList.contains("is-fullscreen");
   if(on === canvas.classList.contains("is-fullscreen")) return;
@@ -3223,7 +3269,11 @@ function toggleFullscreen(force){
     /* Also ask for real fullscreen (hides browser chrome). Needs a user gesture; ignore refusals. */
     try{
       const el = document.documentElement;
-      if(el.requestFullscreen && !document.fullscreenElement){ const p = el.requestFullscreen(); if(p && p.catch) p.catch(()=>{}); }
+      if(el.requestFullscreen && !document.fullscreenElement){
+        layoutRequestedExit = false;
+        const p = el.requestFullscreen();
+        if(p && p.catch) p.catch(()=>{});
+      }
     }catch(e){}
   } else {
     exitNativeFullscreen();
@@ -3233,22 +3283,22 @@ function toggleFullscreen(force){
   setTimeout(()=>{ drawWires(); applyStep({ replay:false }); }, 50);
 }
 btnFullscreen.addEventListener("click", ()=>toggleFullscreen());
-/* Native fullscreen is asynchronous: an exit we asked for can land after the layout went
-   fullscreen again (e.g. an MCP host switching back), so our own exits are not "the user left". */
 function exitNativeFullscreen(){
-  if(fsNativeExiting || !document.fullscreenElement || !document.exitFullscreen) return;
-  fsNativeExiting = true;
-  try{ const p = document.exitFullscreen(); if(p && p.catch) p.catch(()=>{ fsNativeExiting = false; }); }catch(e){ fsNativeExiting = false; }
+  if(layoutRequestedExit || !document.fullscreenElement || !document.exitFullscreen) return;
+  layoutRequestedExit = true;
+  try{
+    const p = document.exitFullscreen();
+    if(p && p.catch) p.catch(()=>{ layoutRequestedExit = false; });
+  }catch(e){ layoutRequestedExit = false; }
 }
-/* Leaving native fullscreen (Esc, browser UI) also leaves our layout mode. */
 document.addEventListener("fullscreenchange", ()=>{
-  /* entered (possibly granted late, after the layout already left fullscreen): leave it again.
-     Any pending exit of ours is over by now, so the flag can't stay stuck on engines that merge events. */
-  if(document.fullscreenElement){ fsNativeExiting = false; if(!canvas.classList.contains("is-fullscreen")) exitNativeFullscreen(); return; }
-  /* our own exit. If the viewer pressed Esc at the same moment, the layout stays on without native
-     fullscreen; the next Esc reaches the keydown handler, so nothing gets stuck. */
-  if(fsNativeExiting){ fsNativeExiting = false; return; }
-  if(canvas.classList.contains("is-fullscreen")) toggleFullscreen(false);
+  const active = canvas.classList.contains("is-fullscreen");
+  if(document.fullscreenElement){
+    if(!active) exitNativeFullscreen();
+    return;
+  }
+  /* Queued enter and exit events can both observe an empty fullscreenElement. */
+  if(active && !layoutRequestedExit) toggleFullscreen(false);
 });
 
 /* ─── keyboard ─────────────────────────────────────────────────────── */
@@ -3275,7 +3325,7 @@ window.addEventListener("keydown",(e)=>{
   if(e.key === "Escape"){ if(canvas.classList.contains("is-fullscreen")) toggleFullscreen(false); return; }
   if(!state.shortcuts) return;
   /* Let a focused button/tab handle its own Space/Enter activation instead of toggling play. */
-  if((e.code === "Space" || e.key === "Enter") && t && t.closest && t.closest("button,[role=button]")) return;
+  if((e.code === "Space" || e.key === "Enter") && t && t.closest && t.closest("button,summary,[role=button]")) return;
   /* Left/Right scroll a focused wide payload instead of changing the step. */
   if((e.key === "ArrowLeft" || e.key === "ArrowRight") && t && t.closest && t.closest(".panel-payload")) return;
   if(e.code === "Space"){ e.preventDefault(); setPlaying(!state.playing); }
