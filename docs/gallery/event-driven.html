@@ -2923,6 +2923,7 @@ const canvas = document.querySelector(".canvas");
 const btnFullscreen = document.getElementById("btnFullscreen");
 const fsInertEls = Array.from(document.querySelectorAll("header, .scenario-note"));
 let fsPrevFocus = null;
+let layoutRequestedExit = false;
 
 function toggleFullscreen(force){
   const on = typeof force === "boolean" ? force : !canvas.classList.contains("is-fullscreen");
@@ -2939,19 +2940,36 @@ function toggleFullscreen(force){
     /* Also ask for real fullscreen (hides browser chrome). Needs a user gesture; ignore refusals. */
     try{
       const el = document.documentElement;
-      if(el.requestFullscreen && !document.fullscreenElement){ const p = el.requestFullscreen(); if(p && p.catch) p.catch(()=>{}); }
+      if(el.requestFullscreen && !document.fullscreenElement){
+        layoutRequestedExit = false;
+        const p = el.requestFullscreen();
+        if(p && p.catch) p.catch(()=>{});
+      }
     }catch(e){}
   } else {
-    try{ if(document.fullscreenElement && document.exitFullscreen){ const p = document.exitFullscreen(); if(p && p.catch) p.catch(()=>{}); } }catch(e){}
+    exitNativeFullscreen();
     if(fsPrevFocus && fsPrevFocus.focus && document.contains(fsPrevFocus)){ try{ fsPrevFocus.focus({ preventScroll:true }); }catch(e){} }
     fsPrevFocus = null;
   }
   setTimeout(()=>{ drawWires(); applyStep({ replay:false }); }, 50);
 }
 btnFullscreen.addEventListener("click", ()=>toggleFullscreen());
-/* Leaving native fullscreen (Esc, browser UI) also leaves our layout mode. */
+function exitNativeFullscreen(){
+  if(layoutRequestedExit || !document.fullscreenElement || !document.exitFullscreen) return;
+  layoutRequestedExit = true;
+  try{
+    const p = document.exitFullscreen();
+    if(p && p.catch) p.catch(()=>{ layoutRequestedExit = false; });
+  }catch(e){ layoutRequestedExit = false; }
+}
 document.addEventListener("fullscreenchange", ()=>{
-  if(!document.fullscreenElement && canvas.classList.contains("is-fullscreen")) toggleFullscreen(false);
+  const active = canvas.classList.contains("is-fullscreen");
+  if(document.fullscreenElement){
+    if(!active) exitNativeFullscreen();
+    return;
+  }
+  /* Queued enter and exit events can both observe an empty fullscreenElement. */
+  if(active && !layoutRequestedExit) toggleFullscreen(false);
 });
 
 /* ─── keyboard ─────────────────────────────────────────────────────── */
