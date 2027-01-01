@@ -39,6 +39,7 @@ Every diagram has four things:
 1. **Nodes** — services, datastores, users, queues, external systems. Each has a role (color) and metadata (tech stack, port, deployment target).
 2. **Flows** — named scenarios the user can pick (e.g. `RAG Query`, `Direct Query`, `Ingest`, `Auth`). Each flow is an ordered list of **steps**.
 3. **Steps** — `{from, to, color, title, route, payload, desc, chips}`. Each step lights up one wire and one target node. (`color` and `title` are required — `color` must be a CSS variable name like `--c-orch`, anything else falls back to the brand accent; a missing `title` shows "—". Color it by the non-orchestrator endpoint: `flow-design-patterns.md` → "Wire color logic".) A step with `from === to` renders as a loop on that node — above it, or below for a top-row node (internal work such as "CI → CI: build").
+   - For stateful steps add an optional inline trace, e.g. `trace:{subject:"Payment",before:"Pending",after:"Paid",details:{"Why?":{"Guard":"Check the provider status."}}}`. Use `traceV1` / `traceV2` overrides like payloads. Use plain text. Name the state owner, distinguish memory from durable writes, and show what a retry reads. Include column types, constraints and provenance where relevant. Label proposed safeguards and missing assumptions explicitly.
 4. **Modes** — orthogonal toggle (offline/online, dev/prod, v1/v2). Modes can:
    - hide/show entire nodes (e.g. Seed only exists offline)
    - rename a node (Qdrant → BigQuery)

@@ -118,6 +118,25 @@ after(async ()=>{
 
 describe("architecture-diagram template (headless)", { skip: SKIP }, ()=>{
 
+  test("billing trace follows the mode and clears on unrelated flows", async ()=>{
+    const { page, errors, close } = await open(path.join(ROOT, "docs/gallery/event-driven.html"), {
+      hash:"#flow=billing_reaction&mode=v1&step=1"
+    });
+    try{
+      const trace = ()=>page.$eval("#stepTrace", el=>el.textContent);
+      await page.click("#stepTrace details:last-of-type summary");
+      assert.match(await page.$eval("#stepTrace", el=>el.innerText), /id · text PK/);
+      await page.click('button[data-mode="v2"]');
+      assert.doesNotMatch(await trace(), /Proposed orders schema/);
+      assert.match(await trace(), /orders.events · version 1/);
+      await page.click("#btnNext");
+      assert.match(await trace(), /charge-ord_7Hk2/);
+      await page.click('button[data-flow="notification_reaction"]');
+      assert.equal(await trace(), "");
+      assert.deepEqual(errors, []);
+    }finally{ await close(); }
+  });
+
   test("raw template: no page errors, only placeholder warnings", async ()=>{
     const { page, errors, close } = await open(TEMPLATE);
     const w = await page.evaluate(()=>window.archValidate());

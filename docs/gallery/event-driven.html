@@ -590,7 +590,20 @@
   }
   .panel-desc em{ color: var(--text); font-style: normal; }
 
+
+  .trace{ margin:0 0 14px; font-size:13px; line-height:1.5; overflow-wrap:anywhere; }
+  .trace:empty{ display:none; }
+  .trace-change{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:5px 0 8px; }
+  .trace-change span{ border:1px solid var(--border); padding:4px 8px; border-radius:6px; font:12px var(--mono); }
+  .trace-change span:last-child{ color:var(--accent-fg); background:var(--accent-bg); }
+  .trace details{ border-top:1px solid var(--border); padding:8px 0; }
+  .trace summary{ cursor:pointer; font-weight:600; }
+  .trace summary:focus-visible{ outline:2px solid var(--accent-fg); }
+  .trace dl{ margin:0; }
+  .trace dt{ margin-top:9px; color:var(--accent-fg); font:12px var(--mono); }
+  .trace dd{ margin:3px 0; color:var(--muted); }
   .panel-payload{
+    flex-shrink: 0;
     font-family: var(--mono); font-size: 11.5px;
     background: #08111c;
     border: 1px solid var(--border);
@@ -1110,6 +1123,7 @@
     <h2 class="panel-title" id="panelTitle">—</h2>
     <div class="panel-route" id="panelRoute"></div>
     <p class="panel-desc" id="panelDesc">Select a flow and press Play to see details.</p>
+    <div class="trace" id="stepTrace"></div>
     <pre class="panel-payload" id="panelPayload" tabindex="0" role="region" aria-label="Payload"></pre>
     <div class="panel-src" id="panelSrc" hidden></div>
     <div class="panel-meta" id="panelMeta"></div>
@@ -1368,6 +1382,36 @@ ON CONFLICT (order_id) DO UPDATE
       {
         from:"kafka", to:"billing", color:"--c-compute",
         title:"Deliver order.created to billing",
+        traceV1:{
+          subject:"Billing pod · partition 7",
+          before:"918331 pending", after:"In memory only",
+          details:{
+            "What does the worker read?":{
+              "Kafka → billing":"The committed position is still 918331. If the pod dies now, another consumer can read this record again.",
+              "PostgreSQL · orders.id":"Look up ord_7Hk2. Verify the customer, amount and currency against the event before charging.",
+              "Missing link in v1":"The checkout INSERT omits the payment method. The next step assumes a saved method and Stripe customer mapping. Stop if either is missing."
+            },
+            "Proposed orders schema":{
+              "id · text PK":"Order service reference ord_7Hk2. The prefix makes this a text identifier.",
+              "customer_id · text FK":"cus_42af links to the customer account, not the Stripe customer ID.",
+              "status · text":"PENDING_PAYMENT until the result is consumed.",
+              "total · integer / currency · char(3)":"5800 minor units in EUR, calculated by the service.",
+              "idempotency_key · text":"Checkout retry key. Enforce uniqueness per customer and compare the original request.",
+              "payment_method_id · text":"Proposed addition to the checkout write. Store a provider token, never the card number."
+            }
+          }
+        },
+        traceV2:{
+          subject:"Billing pod · partition 7",
+          before:"918331 pending", after:"In memory only",
+          details:{
+            "What does the worker read?":{
+              "orders.events · version 1":"This event carries pm_1Q2w3E4r. Billing does not need the order projection, which may still be missing.",
+              "Customer mapping":"The next request assumes billing can resolve cus_42af to cus_Stripe9x. A payment method alone does not explain that mapping.",
+              "Consumer position":"A crash before the offset commit allows another pod to read 918331 again."
+            }
+          }
+        },
         route:"consumer group: billing",
         desc:"Kafka delivers the event to one pod of the <code>billing</code> group (one partition = one pod at a time). The notification group receives the <em>same</em> event in parallel — see tab 4. Offsets are committed only after the result is produced, so delivery is at-least-once.",
         payloadV1:
@@ -1380,7 +1424,7 @@ ON CONFLICT (order_id) DO UPDATE
   "total": 5800,
   "currency": "EUR"
 }
-// v1 event is thin: payment_method_id is read from Postgres`,
+// v1 needs a saved payment method outside this event`,
         payloadV2:
 `orders.events · partition 7 · offset 918331
 {
@@ -1392,15 +1436,24 @@ ON CONFLICT (order_id) DO UPDATE
   "currency": "EUR",
   "payment_method_id": "pm_1Q2w3E4r"
 }
-// v2 event is self-contained: no lookup needed`,
+// v2 includes the method; no order lookup needed`,
         chipsV1:["at-least-once","+1 DB read"],
         chipsV2:["at-least-once","self-contained"]
       },
       {
         from:"billing", to:"stripe", color:"--c-ext",
         title:"Charge the card",
+        trace:{
+          subject:"Payment attempt · €58.00",
+          before:"Ready", after:"Outcome unknown",
+          details:{"What if Stripe times out?":{
+            "charge-ord_7Hk2":"One payment attempt for this order. A replacement pod derives the same key from the order ID, independent of the Kafka offset.",
+            "Same attempt":"Retry with the same parameters while the provider retains the key. A timeout alone does not establish failure.",
+            "Uncertain or expired key":"Reconcile the provider result before issuing another charge. A new key could charge the customer again."
+          }}
+        },
         route:"POST /v1/payment_intents",
-        desc:"The worker creates and confirms a PaymentIntent. The <code>Idempotency-Key</code> is derived from the order, so if the pod crashes and the event is redelivered, Stripe returns the first result instead of charging twice.",
+        desc:"The worker creates and confirms a PaymentIntent. The <code>Idempotency-Key</code> is derived from the order, so a redelivery can reuse the result while Stripe retains the key.",
         payload:
 `POST https://api.stripe.com/v1/payment_intents
 Authorization: Bearer sk_live_...
@@ -1417,6 +1470,15 @@ metadata[order_id]=ord_7Hk2`,
       {
         from:"stripe", to:"billing", color:"--c-ext",
         title:"Charge result",
+        trace:{
+          subject:"Stripe · payment intent",
+          before:"Processing", after:"Succeeded",
+          details:{"What if the pod crashes now?":{
+            "Stripe":"The payment succeeded. The order may still show pending because Kafka has not received billing.completed.",
+            "Kafka · offset 918331":"A replacement pod retries the same payment attempt. Reuse the returned intent ID and check its status before publishing.",
+            "Decision":"Only succeeded with the expected amount and currency permits fulfillment. An HTTP 200 alone is insufficient."
+          }}
+        },
         route:"200 OK",
         desc:"Stripe answers synchronously for most cards. A <code>requires_action</code> (3-D Secure) result would park the order and wait for a webhook instead — not drawn here.",
         payload:
@@ -1434,6 +1496,34 @@ metadata[order_id]=ord_7Hk2`,
       {
         from:"billing", to:"kafka", color:"--c-compute",
         title:"Publish billing.completed",
+        traceV2:{
+          subject:"After downstream processing · orders_view",
+          before:"ACCEPTED · v1", after:"PAID · v2",
+          details:{
+            "When is the order paid?":{
+              "Kafka acknowledges publication":"Only then does billing commit 918332 as its next position. The database update happens independently.",
+              "orders_view · ord_7Hk2":"Apply version 2 only if newer. Ignore a duplicate version and prevent an older event from overwriting it."
+            },
+            "Can shipping run twice?":{
+              "Crash before offset commit":"Yes. Billing can publish the result again after redelivery even when Stripe charges once.",
+              "Proposed guard":"Persist one shipment request per order with a unique order ID in the same transaction as the fulfillment change. Reuse that ID for retries to the carrier."
+            }
+          }
+        },
+        traceV1:{
+          subject:"After downstream processing · orders",
+          before:"PENDING_PAYMENT", after:"PAID",
+          details:{
+            "When is the order paid?":{
+              "Kafka acknowledges publication":"Only then does billing commit 918332 as its next position. The database update happens independently.",
+              "orders · ord_7Hk2":"Update only a pending order. A repeated success must not trigger another shipment."
+            },
+            "Can shipping run twice?":{
+              "Crash before offset commit":"Yes. Billing can publish the result again after redelivery even when Stripe charges once.",
+              "Proposed guard":"Persist one shipment request per order with a unique order ID in the same transaction as the fulfillment change. Reuse that ID for retries to the carrier."
+            }
+          }
+        },
         route:"produce orders.events",
         desc:"The outcome goes back to the same topic, same key, so it is ordered after <code>order.created</code> for this order. Shipping waits for exactly this event (tab 5). A declined card would produce <code>billing.failed</code> instead.",
         payloadV1:
@@ -1665,6 +1755,36 @@ const panelStepIdx = document.getElementById("panelStepIdx");
 const panelStepTotal = document.getElementById("panelStepTotal");
 const panelTitle = document.getElementById("panelTitle");
 const panelRoute = document.getElementById("panelRoute");
+const stepTrace = document.getElementById("stepTrace");
+let currentTrace;
+function renderTrace(trace){
+  if(trace === currentTrace) return;
+  currentTrace = trace;
+  stepTrace.closest("aside").scrollTop = 0;
+  stepTrace.replaceChildren();
+  if(!trace) return;
+  function append(parent, tag, text){
+    const el = document.createElement(tag);
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  }
+  append(stepTrace, "strong", trace.subject);
+  const change = append(stepTrace, "div", "");
+  change.className = "trace-change";
+  append(change, "span", trace.before);
+  change.append(" → ");
+  append(change, "span", trace.after);
+  for(const [heading, rows] of Object.entries(trace.details || {})){
+    const section = append(stepTrace, "details", "");
+    append(section, "summary", heading);
+    const list = append(section, "dl", "");
+    for(const [key, value] of Object.entries(rows)){
+      append(list, "dt", key);
+      append(list, "dd", value);
+    }
+  }
+}
 const panelDesc = document.getElementById("panelDesc");
 const panelPayload = document.getElementById("panelPayload");
 const panelMeta = document.getElementById("panelMeta");
@@ -2058,6 +2178,7 @@ function applyStep(opts){
     panelStepIdx.textContent = "—"; panelStepTotal.textContent = "—";
     flowName.textContent = flow.name || "—";
     panelTitle.textContent = "—";
+    renderTrace(null);
     panelRoute.innerHTML = ""; panelDesc.textContent = "This flow has no steps."; panelPayload.textContent = ""; panelMeta.innerHTML = "";
     if(panelSrc){ panelSrc.innerHTML = ""; panelSrc.hidden = true; }
     if(stepBrief) stepBrief.textContent = "";
@@ -2191,6 +2312,7 @@ function applyStep(opts){
      dev → payloadDev/chipsDev, v2 → payloadV2/chipsV2, etc.
      The mode-specific key WINS over the generic one (same rule for both). */
   const cap = capMode();
+  renderTrace(step["trace" + cap] ?? step.trace);
   const rawPayload = step["payload" + cap] !== undefined ? step["payload" + cap] : (step.payload !== undefined ? step.payload : "");
   panelPayload.textContent = formatPayload(rawPayload);
   const chipsRaw = step["chips" + cap] !== undefined ? step["chips" + cap] : step.chips;
